@@ -1,0 +1,272 @@
+package com.example.jarvis;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.telecom.TelecomManager;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Locale;
+
+public class MainActivity extends AppCompatActivity {
+
+    private static final int PERMISSION_REQUEST_CODE = 101;
+
+    private TextView tvStatus;
+    private TextView tvTranscript;
+    private TextView tvReply;
+    private Button btnSpeak;
+
+    private SpeechRecognizer speechRecognizer;
+    private Intent recognizerIntent;
+    private TextToSpeech tts;
+    private boolean isTtsReady = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.parseColor("#0B0F19"));
+        root.setPadding(48, 48, 48, 48);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("JARVIS");
+        tvTitle.setTextColor(Color.parseColor("#00E5FF"));
+        tvTitle.setTextSize(32f);
+        tvTitle.setGravity(Gravity.CENTER);
+
+        tvStatus = new TextView(this);
+        tvStatus.setText("Ready");
+        tvStatus.setTextColor(Color.parseColor("#90A4AE"));
+        tvStatus.setTextSize(16f);
+        tvStatus.setGravity(Gravity.CENTER);
+        tvStatus.setPadding(0, 16, 0, 32);
+
+        tvTranscript = new TextView(this);
+        tvTranscript.setText("You: -");
+        tvTranscript.setTextColor(Color.WHITE);
+        tvTranscript.setTextSize(18f);
+        tvTranscript.setGravity(Gravity.CENTER);
+        tvTranscript.setPadding(0, 12, 0, 12);
+
+        tvReply = new TextView(this);
+        tvReply.setText("Jarvis: Namaste, kaise madad kar sakta hoon?");
+        tvReply.setTextColor(Color.parseColor("#80CBC4"));
+        tvReply.setTextSize(18f);
+        tvReply.setGravity(Gravity.CENTER);
+        tvReply.setPadding(0, 12, 0, 48);
+
+        btnSpeak = new Button(this);
+        btnSpeak.setText("SPEAK");
+        btnSpeak.setTextSize(18f);
+        btnSpeak.setTextColor(Color.parseColor("#0B0F19"));
+        btnSpeak.setBackgroundColor(Color.parseColor("#00E5FF"));
+        btnSpeak.setPadding(64, 32, 64, 32);
+
+        root.addView(tvTitle);
+        root.addView(tvStatus);
+        root.addView(tvTranscript);
+        root.addView(tvReply);
+        root.addView(btnSpeak);
+        setContentView(root);
+
+        initTextToSpeech();
+        initSpeechRecognizer();
+        checkPermissions();
+
+        btnSpeak.setOnClickListener(v -> startListening());
+    }
+
+    private void initTextToSpeech() {
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                int langResult = tts.setLanguage(new Locale("hi", "IN"));
+                if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(Locale.ENGLISH);
+                }
+                isTtsReady = true;
+            }
+        });
+    }
+
+    private void speak(String message) {
+        tvReply.setText("Jarvis: " + message);
+        if (isTtsReady && tts != null) {
+            tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis_utt");
+        }
+    }
+
+    private void initSpeechRecognizer() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            tvStatus.setText("Speech recognition not available");
+            return;
+        }
+
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        recognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        recognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN");
+        recognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+
+        speechRecognizer.setRecognitionListener(new RecognitionListener() {
+            @Override
+            public void onReadyForSpeech(Bundle params) {
+                tvStatus.setText("Listening...");
+            }
+
+            @Override
+            public void onBeginningOfSpeech() {
+                tvStatus.setText("Speaking detected...");
+            }
+
+            @Override
+            public void onRmsChanged(float rmsdB) { }
+
+            @Override
+            public void onBufferReceived(byte[] buffer) { }
+
+            @Override
+            public void onEndOfSpeech() {
+                tvStatus.setText("Processing...");
+            }
+
+            @Override
+            public void onError(int error) {
+                tvStatus.setText("Mic error code: " + error + ". Tap SPEAK again.");
+            }
+
+            @Override
+            public void onResults(Bundle results) {
+                tvStatus.setText("Ready");
+                ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (matches != null && !matches.isEmpty()) {
+                    String spokenText = matches.get(0);
+                    tvTranscript.setText("You: " + spokenText);
+                    handleCommand(spokenText.toLowerCase(Locale.ROOT));
+                }
+            }
+
+            @Override
+            public void onPartialResults(Bundle partialResults) {
+                ArrayList<String> partial = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (partial != null && !partial.isEmpty()) {
+                    tvTranscript.setText("You: " + partial.get(0));
+                }
+            }
+
+            @Override
+            public void onEvent(int eventType, Bundle params) { }
+        });
+    }
+
+    private void startListening() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            checkPermissions();
+            return;
+        }
+        if (speechRecognizer != null) {
+            speechRecognizer.startListening(recognizerIntent);
+        }
+    }
+
+    private void handleCommand(String command) {
+        if (command.contains("time") || command.contains("samay") || command.contains("baje")) {
+            String now = new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date());
+            speak("Abhi " + now + " baj rahe hain.");
+        } else if (command.contains("hello") || command.contains("hi") || command.contains("namaste") || command.contains("jarvis")) {
+            speak("Haan, main sun raha hoon. Kya kaam hai?");
+        } else if (command.contains("call") || command.contains("phone")) {
+            handleCallCommand(command);
+        } else if (command.contains("end call") || command.contains("cut call") || command.contains("hang up")) {
+            endCallIfPossible();
+        } else {
+            speak("Maine suna: " + command);
+        }
+    }
+
+    private void handleCallCommand(String command) {
+        String digits = command.replaceAll("[^0-9]", "");
+        if (!digits.isEmpty()) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+                Intent callIntent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + digits));
+                startActivity(callIntent);
+                speak("Number " + digits + " par call laga raha hoon.");
+            } else {
+                Intent dialIntent = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + digits));
+                startActivity(dialIntent);
+                speak("Dialer khol diya hai.");
+            }
+        } else {
+            Intent dialIntent = new Intent(Intent.ACTION_DIAL);
+            startActivity(dialIntent);
+            speak("Phone dialer khol raha hoon.");
+        }
+    }
+
+    private void endCallIfPossible() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED) {
+                TelecomManager telecomManager = (TelecomManager) getSystemService(Context.TELECOM_SERVICE);
+                if (telecomManager != null) {
+                    boolean ended = telecomManager.endCall();
+                    speak(ended ? "Call cut kar diya hai." : "System restrictions ki wajah se call cut nahi ho paaya.");
+                    return;
+                }
+            }
+        }
+        speak("Is Android version par call cut karne ki permission restricted hai.");
+    }
+
+    private void checkPermissions() {
+        String[] perms = {
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.ANSWER_PHONE_CALLS
+        };
+        ActivityCompat.requestPermissions(this, perms, PERMISSION_REQUEST_CODE);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_CODE) {
+            tvStatus.setText("Permissions updated. Tap SPEAK.");
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (speechRecognizer != null) {
+            speechRecognizer.destroy();
+        }
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
+        super.onDestroy();
+    }
+}
